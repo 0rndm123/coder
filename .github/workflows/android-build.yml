@@ -1,13 +1,5 @@
 name: Android APK build
 on:
-  push:
-    paths:
-      - "android/**"
-      - ".github/workflows/android-build.yml"
-  pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
 permissions:
