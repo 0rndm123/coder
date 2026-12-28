@@ -4,6 +4,10 @@ Aplicação web para **Android/iPhone (câmara)** e **PC Windows/Linux/macOS (pi
 
 ## Arranque
 
+### Cockpit — Cloudflare Access por defeito
+
+O Cockpit utiliza `python -B scripts/serve_reader.py --port 8200`, um servidor exclusivamente em loopback que disponibiliza apenas `index.html` e `/healthz`. Não expõe `.git`, ficheiros de configuração, diretórios ou dados do browser. O modo Cloudflare predefinido do Cockpit exige um túnel nomeado com Cloudflare Access e perfil local `coder.json`; o modo local continua opcional. O launcher legado `start-all.bat` é apenas para testes e não é utilizado pelo Cockpit. Não publicar o servidor genérico da raiz do repositório.
+
 ### Arranque num só passo — localhost e Cloudflare Tunnel
 
 No Windows, executar **`start-all.bat`**. O script verifica Python, inicia (ou reutiliza) o servidor da aplicação em `http://localhost:8200/`, verifica se o conteúdo esperado está a responder, obtém o executável `cloudflared` oficial para Windows x64 quando necessário, e abre um **Cloudflare Quick Tunnel HTTPS** mostrando o endereço público na consola. O servidor local permanece numa janela própria minimizada e o túnel nesta janela. Manter ambas as janelas abertas. O Quick Tunnel cria um URL temporário diferente em cada arranque, não requer conta nem configura Cloudflare Access. **Qualquer pessoa com o URL pode aceder à aplicação; utilizar apenas para testes.** Para túnel persistente, definir a variável de ambiente `QR_TUNNEL_TOKEN` com o token do túnel configurado na Cloudflare e associar o respetivo hostname a `http://localhost:8200` no painel. Não guardar tokens no Git. Se a porta 8200 estiver ocupada por outro serviço, o script aborta. Requer Windows x64, PowerShell, Python 3 e Internet. Não foi testado num PC Windows real.
