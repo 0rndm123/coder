@@ -48,3 +48,15 @@ Módulo Android independente dentro do repositório `0rndm123/coder`. A versão 
 - Benchmark in equal lighting/distance against each phone's stock scanner on **at least 30 trials per symbol**, using EAN-13, EAN-8, Code 128, QR and very small GS1 Data Matrix.
 - Report p50/p95 end-to-end latency, first-pass success, wrong-code rate, autofocus recovery, battery/heat after extended scanning and number of dropped/duplicate events.
 - Do not call the build production-ready until the CI APK is successfully produced and the trial matrix passes on at least three different Android brands. The code and configuration changes have **not** been verified on-device from ChatGPT.
+
+## Regras de qualidade e segurança do motor de leitura (2026-12-29)
+
+1. **Descodificar antes de registar.** Nunca derivar identificadores GS1 do OCR da embalagem; utilizar sempre o valor efetivamente descodificado. Preservar zeros iniciais, separadores GS1 e caracteres de controlo no payload original.
+2. **Dois percursos de captura.** Leitura contínua com CameraX/ML Kit e alternativa Google Code Scanner quando suportada por Play services. O modo Google não substitui uma sessão de leitura contínua.
+3. **Fotografias de alta resolução.** Aplicar orientação EXIF, analisar imagem completa e regiões sobrepostas; evitar aumentar artificialmente a resolução. A fotografia pode ter vários códigos: o utilizador tem de escolher quais registar.
+4. **Integridade.** Validar check digits GS1 Mod-10 em EAN-13, EAN-8 e UPC-A; não remover zeros iniciais. Persistir o evento antes de confirmar visualmente/hapticamente a leitura. A supressão de duplicados só se aplica após gravação bem-sucedida.
+5. **Desempenho e memória.** Uma análise CameraX de cada vez, estratégia KEEP_ONLY_LATEST e fecho garantido de ImageProxy. Descartar imagens muito grandes mediante downsampling controlado e recortes que preservem os pixels do código.
+6. **Segurança e privacidade.** Leitura e armazenamento locais, sem abrir URLs descodificados automaticamente, sem telemetria contendo valores dos códigos e sem publicar fotografias de embalagens reais com números de série em repositórios públicos.
+7. **Validação obrigatória.** Testes unitários da lógica de checksum; compilar APK; testar EAN/QR/Data Matrix em condições repetíveis. Medir a latência do primeiro reconhecimento e do registo guardado, taxa de leitura, falsos positivos e comportamento com códigos repetidos. Verificar no mínimo três fabricantes Android.
+
+**Estado do projeto:** código-fonte atualizado. Não declarar equivalência ao leitor Samsung sem APK compilado e benchmark real; a interface web continua a ter limitações de acesso à câmara e não utiliza a implementação Android.
