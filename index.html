@@ -761,7 +761,7 @@
           if (generation !== token) return;
           decoder = new Html5Qrcode('reader', {
             verbose: false,
-            useBarCodeDetectorIfSupported: true
+            useBarCodeDetectorIfSupported: false
           });
           captureInfo.textContent = 'A analisar a imagem completa…';
           try { found = await decoder.scanFileV2(file, false); }
@@ -774,24 +774,28 @@
             bitmap = await createImageBitmap(file);
             const W = bitmap.width, H = bitmap.height;
             if (W && H) {
+              // Cover all corners and center with overlap. A medicine's
+              // Data Matrix may occupy only a tiny part of the photograph.
               const regions = [
-                [0.20,0.20,0.60,0.60],
-                [0.05,0.18,0.90,0.48],
-                [0.40,0.14,0.58,0.62],
-                [0.02,0.14,0.58,0.62],
-                [0.22,0.40,0.62,0.58]
+                [0,0,.60,.60],[.40,0,.60,.60],
+                [0,.40,.60,.60],[.40,.40,.60,.60],
+                [.20,.20,.60,.60],
+                [0,.20,1,.60],[.20,0,.60,1]
               ];
               for (let n = 0; n < regions.length && !found; n++) {
                 if (generation !== token) break;
                 captureInfo.textContent = 'A analisar códigos pequenos… ' + (n + 1) + '/' + regions.length;
                 const [x,y,w,h] = regions[n];
                 const canvas = document.createElement('canvas');
-                canvas.width = Math.min(1600, Math.max(640, Math.round(W * w * 2)));
-                canvas.height = Math.min(1600, Math.max(640, Math.round(H * h * 2)));
+                const cropWidth = Math.max(1, Math.round(W*w));
+                const cropHeight = Math.max(1, Math.round(H*h));
+                const ratio = Math.min(1, 2000 / Math.max(cropWidth, cropHeight));
+                canvas.width = Math.max(1, Math.round(cropWidth * ratio));
+                canvas.height = Math.max(1, Math.round(cropHeight * ratio));
                 const ctx = canvas.getContext('2d');
                 if (!ctx) break;
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
+                // Do not blur or invent pixels along the barcode module edges.
+                ctx.imageSmoothingEnabled = false;
                 ctx.drawImage(bitmap, Math.round(W*x), Math.round(H*y),
                   Math.round(W*w), Math.round(H*h),
                   0, 0, canvas.width, canvas.height);
