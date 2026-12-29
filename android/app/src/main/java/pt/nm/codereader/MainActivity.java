@@ -55,6 +55,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends AppCompatActivity {
     private static final int CAMERA_PERMISSION = 20;
     private static final int EXPORT_REQUEST = 21;
+    private static final int IMAGE_REQUEST = 22;
     private static final long SAME_CODE_COOLDOWN_MS = 2200;
     private final ExecutorService analysisExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean processing = new AtomicBoolean(false);
@@ -115,6 +116,15 @@ public final class MainActivity extends AppCompatActivity {
         precisionButton.setText("Ler código difícil (Google)");
         precisionButton.setOnClickListener(v -> startPrecisionScan());
         root.addView(precisionButton);
+        Button imageButton = new Button(this);
+        imageButton.setText("Ler códigos de uma imagem");
+        imageButton.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            startActivityForResult(i, IMAGE_REQUEST);
+        });
+        root.addView(imageButton);
         TextView hint = new TextView(this);
         hint.setText("Centre o código (especialmente Data Matrix). Toque para focar; use luz se necessário.");
         hint.setTextColor(0xffd9e9f5);
@@ -309,6 +319,34 @@ public final class MainActivity extends AppCompatActivity {
             android.util.Log.e("CodeReader", "Storage failed", e);
         }
     }
+    // The full-resolution selected photograph is decoded directly via ML Kit,
+    // instead of using a compressed preview screenshot.
+    private void scanImage(Uri uri) {
+        try {
+            InputImage input = InputImage.fromFilePath(this, uri);
+            status.setText("A analisar imagem…");
+            scanner.process(input)
+                .addOnSuccessListener(barcodes -> {
+                    int saved = 0;
+                    for (Barcode barcode : barcodes) {
+                        String value = barcode.getRawValue();
+                        if (value == null || value.isEmpty()) continue;
+                        lastAcceptedDecodeMs = 0;
+                        accept(value, barcode.getFormat());
+                        saved++;
+                    }
+                    if (saved == 0) status.setText("Nenhum código reconhecido na imagem.");
+                    else status.setText("Imagem analisada: " + saved + " código(s) encontrado(s).");
+                })
+                .addOnFailureListener(error -> {
+                    status.setText("Erro ao analisar a imagem.");
+                    android.util.Log.e("CodeReader", "Image decode failed", error);
+                });
+        } catch (Exception error) {
+            status.setText("Imagem indisponível ou formato inválido.");
+            android.util.Log.e("CodeReader", "Image open failed", error);
+        }
+    }
     private void refreshCount() { counter.setText("Registos neste dispositivo: " + store.count()); }
     @Override public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                                        @NonNull int[] results) {
@@ -320,8 +358,13 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != EXPORT_REQUEST || resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode != EXPORT_REQUEST && requestCode != IMAGE_REQUEST) return;
         Uri uri = data.getData();
+        if (requestCode == IMAGE_REQUEST) {
+            if (uri != null) scanImage(uri);
+            return;
+        }
         if (uri == null) return;
         try (OutputStream out = getContentResolver().openOutputStream(uri)) {
             if (out == null) throw new IllegalStateException("Sem acesso ao ficheiro");
