@@ -305,10 +305,10 @@ public final class MainActivity extends AppCompatActivity {
             }
         }, ContextCompat.getMainExecutor(this));
     }
-    private void accept(String value, int format) {
+    private boolean accept(String value, int format) {
         // ML Kit results are treated as untrusted until their payload is
         // validated. No trimming or numeric conversion: preserve GS1 data.
-        if (value == null || value.isEmpty()) return;
+        if (value == null || value.isEmpty()) return false;
         final boolean valid;
         switch (format) {
             case Barcode.FORMAT_EAN_13: valid = BarcodeChecks.validGtin(value, 13); break;
@@ -318,15 +318,15 @@ public final class MainActivity extends AppCompatActivity {
         }
         if (!valid) {
             android.util.Log.w("CodeReader", "Rejected invalid retail barcode checksum");
-            return;
+            return false;
         }
         long now = SystemClock.elapsedRealtime();
         String key = movement + "|" + format + "|" + value;
-        if (key.equals(lastKey) && now - lastAcceptedAt < SAME_CODE_COOLDOWN_MS) return;
-        lastKey = key;
-        lastAcceptedAt = now;
+        if (key.equals(lastKey) && now - lastAcceptedAt < SAME_CODE_COOLDOWN_MS) return false;
         try {
             store.insert(value, format, movement);
+            lastKey = key;
+            lastAcceptedAt = now;
             totalDecoded++;
             status.setText("Registado: " + value + " · análise " +
                 lastAcceptedDecodeMs + " ms · leituras " + totalDecoded);
@@ -337,9 +337,11 @@ public final class MainActivity extends AppCompatActivity {
                     vib.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE));
                 else vib.vibrate(70);
             }
+            return true;
         } catch (Exception e) {
             status.setText("Erro ao guardar registo");
             android.util.Log.e("CodeReader", "Storage failed", e);
+            return false;
         }
     }
     // The imported photograph is decoded at multiple overlapping scales and
@@ -361,17 +363,42 @@ public final class MainActivity extends AppCompatActivity {
             }
             @Override public void onComplete(java.util.List<ImageCodeScanner.Result> results) {
                 if (imageScanner != worker) return;
-                int accepted = 0;
-                for (ImageCodeScanner.Result result : results) {
-                    if (result.value != null && !result.value.isEmpty()) {
-                        lastAcceptedDecodeMs = 0;
-                        accept(result.value, result.format);
-                        accepted++;
-                    }
-                }
                 finishImageScan(worker);
-                status.setText(accepted == 0 ? "Não foram encontrados códigos na imagem."
-                    : "Imagem analisada: " + accepted + " código(s) identificado(s).");
+                if (results.isEmpty()) {
+                    status.setText("Não foram encontrados códigos na imagem.");
+                    return;
+                }
+                if (results.size() == 1) {
+                    ImageCodeScanner.Result item = results.get(0);
+                    lastAcceptedDecodeMs = 0;
+                    if (!accept(item.value, item.format))
+                        status.setText("Código identificado mas não registado (duplicado ou inválido).");
+                    return;
+                }
+                // A photograph may show several codes from different products.
+                // Never register all of them without an explicit user choice.
+                String[] labels = new String[results.size()];
+                boolean[] selected = new boolean[results.size()];
+                for (int n = 0; n < results.size(); n++) {
+                    ImageCodeScanner.Result item = results.get(n);
+                    String text = item.value.replaceAll("[\\x00-\\x1F]", " ");
+                    if (text.length() > 52) text = text.substring(0, 52) + "…";
+                    labels[n] = store.formatName(item.format) + " · " + text;
+                }
+                new androidx.appcompat.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Escolher códigos a registar")
+                    .setMultiChoiceItems(labels, selected, (dialog, position, checked) ->
+                        selected[position] = checked)
+                    .setNegativeButton("Cancelar", (dialog, which) ->
+                        status.setText("Nenhum código registado."))
+                    .setPositiveButton("Registar selecionados", (dialog, which) -> {
+                        int saved = 0;
+                        lastAcceptedDecodeMs = 0;
+                        for (int n = 0; n < results.size(); n++)
+                            if (selected[n] && accept(results.get(n).value, results.get(n).format))
+                                saved++;
+                        status.setText(saved + " código(s) registado(s) da imagem.");
+                    }).show();
             }
             @Override public void onError(Exception error) {
                 if (imageScanner != worker) return;
