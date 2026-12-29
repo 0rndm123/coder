@@ -83,6 +83,8 @@ public final class MainActivity extends AppCompatActivity {
     private Button torchButton;
     private boolean torchOn = false;
     private boolean referenceScannerOpen = false;
+    private boolean imageScanRunning = false;
+    private ImageCodeScanner imageScanner;
     private ProcessCameraProvider cameraProvider;
     private String movement = "entrada";
     private String lastKey = "";
@@ -238,7 +240,7 @@ public final class MainActivity extends AppCompatActivity {
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             try {
-                if (referenceScannerOpen || isFinishing() || isDestroyed()) return;
+                if (referenceScannerOpen || imageScanRunning || isFinishing() || isDestroyed()) return;
                 ProcessCameraProvider provider = future.get();
                 cameraProvider = provider;
                 Preview preview = new Preview.Builder().build();
@@ -319,33 +321,50 @@ public final class MainActivity extends AppCompatActivity {
             android.util.Log.e("CodeReader", "Storage failed", e);
         }
     }
-    // The full-resolution selected photograph is decoded directly via ML Kit,
-    // instead of using a compressed preview screenshot.
+    // The imported photograph is decoded at multiple overlapping scales and
+    // locations; a tiny symbol must not depend on filling the original image.
     private void scanImage(Uri uri) {
-        try {
-            InputImage input = InputImage.fromFilePath(this, uri);
-            status.setText("A analisar imagem…");
-            scanner.process(input)
-                .addOnSuccessListener(barcodes -> {
-                    int saved = 0;
-                    for (Barcode barcode : barcodes) {
-                        String value = barcode.getRawValue();
-                        if (value == null || value.isEmpty()) continue;
-                        lastAcceptedDecodeMs = 0;
-                        accept(value, barcode.getFormat());
-                        saved++;
-                    }
-                    if (saved == 0) status.setText("Nenhum código reconhecido na imagem.");
-                    else status.setText("Imagem analisada: " + saved + " código(s) encontrado(s).");
-                })
-                .addOnFailureListener(error -> {
-                    status.setText("Erro ao analisar a imagem.");
-                    android.util.Log.e("CodeReader", "Image decode failed", error);
-                });
-        } catch (Exception error) {
-            status.setText("Imagem indisponível ou formato inválido.");
-            android.util.Log.e("CodeReader", "Image open failed", error);
+        if (imageScanRunning) {
+            status.setText("Já está uma imagem em análise.");
+            return;
         }
+        imageScanRunning = true;
+        if (cameraProvider != null) cameraProvider.unbindAll();
+        camera = null;
+        final ImageCodeScanner worker = new ImageCodeScanner(this);
+        imageScanner = worker;
+        status.setText("A procurar QR, Data Matrix e códigos de barras na imagem…");
+        worker.scan(uri, new ImageCodeScanner.Callback() {
+            @Override public void onProgress(int pass, int total) {
+                status.setText("A analisar imagem · região " + pass + "/" + total);
+            }
+            @Override public void onComplete(java.util.List<ImageCodeScanner.Result> results) {
+                if (imageScanner != worker) return;
+                int accepted = 0;
+                for (ImageCodeScanner.Result result : results) {
+                    if (result.value != null && !result.value.isEmpty()) {
+                        lastAcceptedDecodeMs = 0;
+                        accept(result.value, result.format);
+                        accepted++;
+                    }
+                }
+                finishImageScan(worker);
+                status.setText(accepted == 0 ? "Não foram encontrados códigos na imagem."
+                    : "Imagem analisada: " + accepted + " código(s) identificado(s).");
+            }
+            @Override public void onError(Exception error) {
+                if (imageScanner != worker) return;
+                android.util.Log.e("CodeReader", "Image scan failed", error);
+                finishImageScan(worker);
+                status.setText("Não foi possível analisar esta imagem.");
+            }
+        });
+    }
+    private void finishImageScan(ImageCodeScanner worker) {
+        if (imageScanner == worker) imageScanner = null;
+        worker.close();
+        imageScanRunning = false;
+        if (!isFinishing() && !isDestroyed() && !referenceScannerOpen) startCamera();
     }
     private void refreshCount() { counter.setText("Registos neste dispositivo: " + store.count()); }
     @Override public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
@@ -375,6 +394,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onDestroy() {
         super.onDestroy();
         scanner.close();
+        if (imageScanner != null) imageScanner.close();
         analysisExecutor.shutdown();
         store.close();
     }
