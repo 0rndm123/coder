@@ -265,7 +265,8 @@ public final class MainActivity extends AppCompatActivity {
                     }
                     decodeStartedAtMs = SystemClock.elapsedRealtime();
                     InputImage image = InputImage.fromMediaImage(frame, imageProxy.getImageInfo().getRotationDegrees());
-                    scanner.process(image)
+                    try {
+                        scanner.process(image)
                         .addOnSuccessListener(barcodes -> {
                             for (Barcode barcode : barcodes) {
                                 String value = barcode.getRawValue();
@@ -278,9 +279,15 @@ public final class MainActivity extends AppCompatActivity {
                         })
                         .addOnFailureListener(e -> android.util.Log.w("CodeReader", "Decode failed", e))
                         .addOnCompleteListener(task -> {
-                            imageProxy.close();
-                            processing.set(false);
+                            try { imageProxy.close(); }
+                            finally { processing.set(false); }
                         });
+                    } catch (RuntimeException error) {
+                        // Synchronous scanner failures must never stall CameraX.
+                        imageProxy.close();
+                        processing.set(false);
+                        android.util.Log.e("CodeReader", "Barcode scanner failed to start", error);
+                    }
                 });
                 provider.unbindAll();
                 camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
@@ -299,6 +306,20 @@ public final class MainActivity extends AppCompatActivity {
         }, ContextCompat.getMainExecutor(this));
     }
     private void accept(String value, int format) {
+        // ML Kit results are treated as untrusted until their payload is
+        // validated. No trimming or numeric conversion: preserve GS1 data.
+        if (value == null || value.isEmpty()) return;
+        final boolean valid;
+        switch (format) {
+            case Barcode.FORMAT_EAN_13: valid = BarcodeChecks.validGtin(value, 13); break;
+            case Barcode.FORMAT_EAN_8: valid = BarcodeChecks.validGtin(value, 8); break;
+            case Barcode.FORMAT_UPC_A: valid = BarcodeChecks.validGtin(value, 12); break;
+            default: valid = true; break;
+        }
+        if (!valid) {
+            android.util.Log.w("CodeReader", "Rejected invalid retail barcode checksum");
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         String key = movement + "|" + format + "|" + value;
         if (key.equals(lastKey) && now - lastAcceptedAt < SAME_CODE_COOLDOWN_MS) return;
