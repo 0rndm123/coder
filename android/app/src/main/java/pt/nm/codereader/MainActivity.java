@@ -35,6 +35,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mlkit.vision.barcode.BarcodeScanner;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions;
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
@@ -79,6 +81,8 @@ public final class MainActivity extends AppCompatActivity {
     private Button outButton;
     private Button torchButton;
     private boolean torchOn = false;
+    private boolean referenceScannerOpen = false;
+    private ProcessCameraProvider cameraProvider;
     private String movement = "entrada";
     private String lastKey = "";
     private long lastAcceptedAt = 0;
@@ -107,6 +111,10 @@ public final class MainActivity extends AppCompatActivity {
         torchButton.setText("Acender luz");
         torchButton.setOnClickListener(v -> toggleTorch());
         root.addView(torchButton);
+        Button precisionButton = new Button(this);
+        precisionButton.setText("Ler código difícil (Google)");
+        precisionButton.setOnClickListener(v -> startPrecisionScan());
+        root.addView(precisionButton);
         TextView hint = new TextView(this);
         hint.setText("Centre o código (especialmente Data Matrix). Toque para focar; use luz se necessário.");
         hint.setTextColor(0xffd9e9f5);
@@ -191,11 +199,38 @@ public final class MainActivity extends AppCompatActivity {
             torchButton.setText(torchOn ? "Apagar luz" : "Acender luz");
         }), ContextCompat.getMainExecutor(this));
     }
+    // Independent Google-managed scanner for codes that the custom CameraX
+    // pipeline cannot decode. It is not continuous and requires Play services.
+    private void startPrecisionScan() {
+        if (referenceScannerOpen) return;
+        referenceScannerOpen = true;
+        if (cameraProvider != null) cameraProvider.unbindAll();
+        camera = null;
+        final GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
+            .enableAutoZoom()
+            .build();
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener(barcode -> {
+                String value = barcode.getRawValue();
+                if (value != null && !value.isEmpty()) accept(value, barcode.getFormat());
+            })
+            .addOnCanceledListener(() -> status.setText("Leitura Google cancelada."))
+            .addOnFailureListener(error -> {
+                status.setText("Leitor Google indisponível: " + error.getClass().getSimpleName());
+                android.util.Log.w("CodeReader", "Google scanner failed", error);
+            })
+            .addOnCompleteListener(result -> {
+                referenceScannerOpen = false;
+                if (!isFinishing() && !isDestroyed()) startCamera();
+            });
+    }
     private void startCamera() {
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             try {
+                if (referenceScannerOpen || isFinishing() || isDestroyed()) return;
                 ProcessCameraProvider provider = future.get();
+                cameraProvider = provider;
                 Preview preview = new Preview.Builder().build();
                 preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 // Request a high-detail ~2 MP analysis frame; CameraX adapts to
@@ -264,8 +299,11 @@ public final class MainActivity extends AppCompatActivity {
                 lastAcceptedDecodeMs + " ms · leituras " + totalDecoded);
             refreshCount();
             Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-            if (vib != null && vib.hasVibrator())
-                vib.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE));
+            if (vib != null && vib.hasVibrator()) {
+                if (android.os.Build.VERSION.SDK_INT >= 26)
+                    vib.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE));
+                else vib.vibrate(70);
+            }
         } catch (Exception e) {
             status.setText("Erro ao guardar registo");
             android.util.Log.e("CodeReader", "Storage failed", e);
